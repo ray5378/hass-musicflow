@@ -401,6 +401,13 @@ class MusicFlowCoordinator(DataUpdateCoordinator[dict[str, PeerState]]):
             changed = self._apply_peer_snapshot(msg.get("peers") or [])
         elif msg_type in ("peer_registered", "peer_available", "peer_unavailable"):
             changed = self._apply_peer(msg.get("peer"))
+        elif msg_type == "peer_volume_changed":
+            # v5.1.6：音量回显走「集成 entity」单一出口 —— MF 四协议写后广播 /
+            # MA 外部变更回灌都会发这个事件，这里更新 PeerState.status 后由 HA
+            # 自动把 volume_level / is_volume_muted 推给卡片（卡片零额外逻辑）。
+            changed = self._apply_peer_volume(
+                msg.get("peer_id"), msg.get("volume"), msg.get("muted")
+            )
         elif msg_type == "peer_queue_changed":
             changed = self._apply_queue(msg.get("peer_id"), msg.get("queue"))
         elif msg_type == "peer_queue_cleared":
@@ -486,6 +493,31 @@ class MusicFlowCoordinator(DataUpdateCoordinator[dict[str, PeerState]]):
             self.hass.async_create_task(self.async_request_refresh())
         state.apply_peer(peer)
         return True
+
+    @callback
+    def _apply_peer_volume(self, peer_id: Any, volume: Any, muted: Any) -> bool:
+        """MF WS `peer_volume_changed` → 更新 PeerState.status（v5.1.6）。
+
+        只更新音量面：`apply_status` 对纯 volume/muted 事件不会重置进度时间轴
+        （见 PeerState.apply_status 注释）。值未变返回 False，避免 HA 把相同
+        attributes 再推一遍给卡片。peer 尚未建立时忽略 —— 下一轮 /v1/peers
+        快照会带来权威值，不需要为一条音量事件凭空建实体。
+        """
+        if not isinstance(peer_id, str):
+            return False
+        state = self.peers.get(peer_id)
+        if state is None:
+            return False
+        patch: dict[str, Any] = {}
+        if isinstance(volume, (int, float)) and not isinstance(volume, bool):
+            patch["volume"] = max(0.0, min(100.0, float(volume)))
+        if isinstance(muted, bool):
+            patch["muted"] = muted
+        if not patch:
+            return False
+        before = state.status
+        state.apply_status(patch)
+        return state.status != before
 
     @callback
     def _apply_queue(self, peer_id: Any, queue: Any, *, strict: bool = False) -> bool:

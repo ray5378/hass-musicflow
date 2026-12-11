@@ -346,6 +346,49 @@ async def test_on_ws_peer_registered_available_unavailable(coordinator, hass, fa
     assert len(calls) == before
 
 
+async def test_on_ws_peer_volume_changed_updates_entity_status(coordinator):
+    """v5.1.6：音量回显走集成 entity —— WS 事件更新 PeerState.status 并推给卡片。"""
+    calls = listen(coordinator)
+    state = PeerState("airplay:AABB", "airplay", "客厅")
+    state.apply_status({"volume": 10, "muted": False, "position": 12, "updatedAt": 1000})
+    coordinator.peers["airplay:AABB"] = state
+
+    coordinator._on_ws_message(
+        {
+            "type": "peer_volume_changed",
+            "peer_id": "airplay:AABB",
+            "volume": 56,
+            "muted": True,
+        }
+    )
+    assert state.status["volume"] == 56
+    assert state.status["muted"] is True
+    # 纯音量事件不得重置进度时间轴（PeerState.apply_status 的既定契约）
+    assert state.status["position"] == 12
+    assert len(calls) == 1
+
+    # 同值不重复推（写后广播 + MA 事件回灌双路径去重）
+    coordinator._on_ws_message(
+        {
+            "type": "peer_volume_changed",
+            "peer_id": "airplay:AABB",
+            "volume": 56,
+            "muted": True,
+        }
+    )
+    assert len(calls) == 1
+
+    # 未知 peer / 非法字段 → 忽略
+    coordinator._on_ws_message(
+        {"type": "peer_volume_changed", "peer_id": "unknown", "volume": 1, "muted": False}
+    )
+    coordinator._on_ws_message(
+        {"type": "peer_volume_changed", "peer_id": "airplay:AABB", "volume": "bad", "muted": 1}
+    )
+    assert len(calls) == 1
+    assert state.status["volume"] == 56
+
+
 async def test_on_ws_queue_changed_and_cleared(coordinator):
     calls = listen(coordinator)
     coordinator.peers["dlna:d1"] = PeerState("dlna:d1", "dlna", "d1")
