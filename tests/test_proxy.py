@@ -16,7 +16,7 @@ import pytest
 from aiohttp import web
 
 from custom_components.musicflow import proxy as proxy_mod
-from custom_components.musicflow.const import DOMAIN
+from custom_components.musicflow.const import BACKENDS_KEY, DOMAIN
 from custom_components.musicflow.proxy import (
     MusicFlowProxyView,
     _backend_token,
@@ -163,7 +163,7 @@ def proxy_hass(hass, monkeypatch):
     class Client:
         token = "jwt-1"
 
-    hass.data.setdefault(DOMAIN, {})["_backends"] = {"e1": _backend(Client())}
+    hass.data[BACKENDS_KEY] = {"e1": _backend(Client())}
     return hass, session, Client()
 
 
@@ -173,12 +173,12 @@ def test_first_backend_and_token():
         data: dict = {}
 
     assert _first_backend(FakeHass()) is None
-    FakeHass.data = {DOMAIN: {"_backends": {}}}
+    FakeHass.data = {BACKENDS_KEY: {}}
     assert _first_backend(FakeHass()) is None
-    FakeHass.data = {DOMAIN: {"_backends": {"e": None}}}
+    FakeHass.data = {BACKENDS_KEY: {"e": None}}
     assert _first_backend(FakeHass()) is None
     backend = {"url": "u", "client": object()}
-    FakeHass.data = {DOMAIN: {"_backends": {"e1": None, "e2": backend}}}
+    FakeHass.data = {BACKENDS_KEY: {"e1": None, "e2": backend}}
     assert _first_backend(FakeHass()) is backend
 
 
@@ -294,7 +294,7 @@ async def test_forward_maps_client_error_to_502(hass, monkeypatch):
     monkeypatch.setattr(
         proxy_mod, "async_get_clientsession", lambda h, verify_ssl=True: BoomSession()
     )
-    hass.data.setdefault(DOMAIN, {})["_backends"] = {"e1": _backend(object())}
+    hass.data[BACKENDS_KEY] = {"e1": _backend(object())}
     view = MusicFlowProxyView(hass)
     resp = await view._forward(FakeRequest("/api/musicflow/rest/x"), "GET")
     assert resp.status == 502
@@ -335,7 +335,7 @@ async def test_ws_subscribe_success(hass, monkeypatch):
     class Client:
         token = "jwt-1"
 
-    hass.data.setdefault(DOMAIN, {})["_backends"] = {"e1": _backend(Client())}
+    hass.data[BACKENDS_KEY] = {"e1": _backend(Client())}
     conn = FakeConnection()
     await _ws_subscribe.__wrapped__(hass, conn, {"id": 8})
     assert conn.messages[0]["id"] == 8
@@ -355,7 +355,7 @@ async def test_ws_subscribe_ws_error(hass, monkeypatch):
     class Client:
         token = "t"
 
-    hass.data.setdefault(DOMAIN, {})["_backends"] = {"e1": _backend(Client())}
+    hass.data[BACKENDS_KEY] = {"e1": _backend(Client())}
     conn = FakeConnection()
     await _ws_subscribe.__wrapped__(hass, conn, {"id": 9})
     assert conn.messages[0]["error"]["code"] == "ws_error"

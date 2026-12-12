@@ -15,7 +15,7 @@ from homeassistant.core import HomeAssistant
 
 from custom_components.musicflow import media_source as ms
 from custom_components.musicflow.api import MusicFlowError
-from custom_components.musicflow.const import DOMAIN, MEDIA_URI_PREFIX
+from custom_components.musicflow.const import BACKENDS_KEY, DOMAIN, MEDIA_URI_PREFIX
 from custom_components.musicflow.media_source import (
     MusicFlowMediaSource,
     async_get_media_source,
@@ -137,6 +137,27 @@ async def test_browse_root_single_vs_multiple_servers(loaded, hass):
     assert node.title == "MusicFlow"
     assert sorted(c.title for c in node.children) == ["卧室", "客厅服务器"]
     assert sorted(c.identifier for c in node.children) == ["entry1", "entry2"]
+
+
+async def test_browse_root_ignores_internal_backends(loaded, hass):
+    """回归：卡片/代理后端信息放在独立命名空间，不能混进服务器条目。
+
+    历史事故：`_backends` 与 entry_id→coordinator 同放 hass.data[DOMAIN]，
+    媒体源根浏览把它当服务器读 `.entry.title`，整个媒体库打不开。彻底修法是把
+    后端信息搬到 BACKENDS_KEY，本用例锁死「两者隔离 + 根浏览只列真服务器」。
+    """
+    source, _client = loaded
+    hass.data[BACKENDS_KEY] = {
+        "entry1": {"url": "http://mf.local:46400", "client": object()}
+    }
+    node = await source.async_browse_media(Item(""))
+    assert node.title == "MusicFlow"
+    assert [c.identifier for c in node.children] == [
+        "entry1/playlists",
+        "entry1/albums",
+        "entry1/artists",
+        "entry1/genres",
+    ]
 
 
 async def test_browse_unknown_entry_and_kind(loaded):

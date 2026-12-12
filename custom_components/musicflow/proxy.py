@@ -36,7 +36,7 @@ from homeassistant.components.http import HomeAssistantView
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .const import DOMAIN, WS_HEARTBEAT
+from .const import BACKENDS_KEY, DOMAIN, WS_HEARTBEAT
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -49,7 +49,7 @@ _PROXY_PREFIX = "/api/musicflow/rest"
 
 def _first_backend(hass: HomeAssistant) -> dict[str, Any] | None:
     """取第一个已加载配置项的后端连接信息(client / url / verify_ssl)。"""
-    backends = hass.data.get(DOMAIN, {}).get("_backends", {})
+    backends = hass.data.get(BACKENDS_KEY, {})
     for value in backends.values():
         if value:
             return value

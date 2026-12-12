@@ -22,6 +22,7 @@ from homeassistant.helpers.device_registry import DeviceEntryType, async_get as 
 
 from .api import MusicFlowClient, MusicFlowError
 from .const import (
+    BACKENDS_KEY,
     CONF_PASSWORD,
     CONF_URL,
     CONF_USERNAME,
@@ -156,7 +157,7 @@ async def _ws_backend_config(
 
     每个已加载的配置项贡献一个后端;卡片默认用第一个(单服务器场景)。
     """
-    backends = hass.data.get(DOMAIN, {}).get("_backends", {})
+    backends = hass.data.get(BACKENDS_KEY, {})
     # 不下发 client 对象(不可序列化),只暴露卡片需要的连接信息
     configs = [
         {
@@ -196,7 +197,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # 直连后端 /ws + REST,实现与 Web/App 平等的实时双向同步,自行用用户名+密码登录);
     # proxySupported 表示本集成提供 REST 代理 + 事件订阅,卡片外网访问失败时
     # 可自动切换经 HA 中转(浏览器连不上后端,由集成代理鉴权)。
-    backends = hass.data[DOMAIN].setdefault("_backends", {})
+    backends = hass.data.setdefault(BACKENDS_KEY, {})
     backends[entry.entry_id] = {
         "url": entry.data[CONF_URL],
         "username": username,
@@ -232,9 +233,13 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if unload_ok:
         coordinator: MusicFlowCoordinator = hass.data[DOMAIN].pop(entry.entry_id)
         await coordinator.async_shutdown()
-        hass.data[DOMAIN].get("_backends", {}).pop(entry.entry_id, None)
-        if not hass.data[DOMAIN]:
-            hass.data.pop(DOMAIN)
+        backends = hass.data.get(BACKENDS_KEY)
+        if backends is not None:
+            backends.pop(entry.entry_id, None)
+            if not backends:
+                hass.data.pop(BACKENDS_KEY, None)
+        if not hass.data.get(DOMAIN):
+            hass.data.pop(DOMAIN, None)
     return unload_ok
 
 

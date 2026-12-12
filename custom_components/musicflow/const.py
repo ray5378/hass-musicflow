@@ -12,6 +12,10 @@ from __future__ import annotations
 from typing import Final
 
 DOMAIN: Final = "musicflow"
+# hass.data 下「卡片/代理后端连接信息」的独立命名空间。
+# 不能与 DOMAIN 下的 entry_id→coordinator 混放：media_source 等按「服务器条目」遍历，
+# 混入普通 dict 会被当服务器读 .entry 而崩溃。
+BACKENDS_KEY: Final = f"{DOMAIN}_backends"
 
 # ==================== ConfigEntry 字段 ====================
 CONF_URL: Final = "url"  # MusicFlow 服务器地址,如 http://192.168.1.10:46400

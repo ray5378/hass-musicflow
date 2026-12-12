@@ -29,6 +29,7 @@ from custom_components.musicflow import (
 import custom_components.musicflow as init_mod
 from custom_components.musicflow.api import MusicFlowError
 from custom_components.musicflow.const import (
+    BACKENDS_KEY,
     CONF_URL,
     CONF_USERNAME,
 )
@@ -114,7 +115,7 @@ async def test_setup_and_unload_entry(hass, fake_client, mock_entry, monkeypatch
     coordinator = hass.data[DOMAIN][entry.entry_id]
     assert coordinator.client is fake_client
 
-    backend = hass.data[DOMAIN]["_backends"][entry.entry_id]
+    backend = hass.data[BACKENDS_KEY][entry.entry_id]
     assert backend["url"] == entry.data[CONF_URL]
     assert backend["username"] == entry.data[CONF_USERNAME]
     assert backend["client"] is fake_client
@@ -129,7 +130,7 @@ async def test_setup_and_unload_entry(hass, fake_client, mock_entry, monkeypatch
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
     assert entry.entry_id not in hass.data.get(DOMAIN, {})
-    assert entry.entry_id not in hass.data.get(DOMAIN, {}).get("_backends", {})
+    assert entry.entry_id not in hass.data.get(BACKENDS_KEY, {})
 
 
 # ==================== WS 命令 ====================
@@ -192,7 +193,7 @@ async def test_ws_playlists_musicflow_error(hass, coordinator, monkeypatch):
 
 
 async def test_ws_backend_config(hass):
-    hass.data.setdefault(DOMAIN, {})["_backends"] = {
+    hass.data[BACKENDS_KEY] = {
         "e1": {
             "url": "http://mf.local:46400",
             "username": "alice",
