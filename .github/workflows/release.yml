@@ -36,29 +36,30 @@ jobs:
 
             Install/update via HACS (MusicFlow custom repository).
 
-            ### 本版 —— 修复 MusicFlow 容器重启后音量被回放成旧值
+            ### 本版 —— 修复 HA 全局媒体库打开即报错
 
-            实测现象：MusicFlow 容器重启后，设备音量被打回旧值（用户反馈为「强制 20」）。
+            现象：进入 Home Assistant「媒体」标签页浏览 MusicFlow 媒体库时直接报错，
+            但 MusicFlow 自己的播放器实体浏览正常。
 
-            - **根因**：后端重启时 `/v1/peers` 会瞬时缺少 peer，集成按「peer 消失即剪实体」的逻辑
-              立刻移除 HA 实体；peer 回归后实体重新注册，HA 在实体注册时回放上次状态的
-              `volume_level`，把设备音量打回旧快照。
-            - **改动**：实体剪枝增加 **120s 恢复窗口** —— 窗口内不剪、后端本轮不可达时整轮不剪；
-              真正被用户隐藏/删除的 peer 过了窗口仍会照常清理。恢复窗口内 peer 回归 = 实体不销毁
-              重建 = HA 不会回放音量。
-            - **行为**：删除/隐藏 peer 的清理最多延后 120s；其余控制面完全不变。
-            - **门禁**：实体剪枝用例覆盖「短暂缺失不剪、超过窗口才剪」，全量 293 例通过，覆盖率 97.91%。
-
-            ### 配套
-            - 服务端自 **MusicFlow v4.6.54** 起把 AirPlay 音量/静音落库（`airplay_device_state`），
-              重启后以持久值播种，不再回落到缺省值。建议同时升级服务端。
+            - **根因**：集成把「卡片/代理后端连接信息」（`_backends`）和「服务器条目」
+              （`entry_id → coordinator`）混放在 `hass.data["musicflow"]`。全局媒体源按
+              「服务器条目」遍历该字典，把普通 dict 当成协调器读 `.entry.title`，
+              抛 `AttributeError: 'dict' object has no attribute 'entry'`，整个媒体库打不开。
+            - **改动**：后端连接信息迁移到独立命名空间 `musicflow_backends`（`BACKENDS_KEY`），
+              `hass.data["musicflow"]` 只保留真正的服务器协调器。媒体源无需特殊过滤，
+              从数据结构上消除混装。涉及 `__init__.py` / `proxy.py` / `const.py` 及配套测试。
+            - **行为修复**：全局媒体库正常打开、分类/曲目可浏览；播放器控制、代理转发、
+              WS 订阅行为不变。卸载条目时两个命名空间均按空清理。
+            - **门禁**：新增回归用例 `test_browse_root_ignores_internal_backends` 锁死两组数据隔离；
+              全量 295 例通过，覆盖率 96.41%。
 
             ### 兼容性
-            - 需 **Home Assistant 2025.5 及以上**；集成侧实体建模、控制面端点与请求方式均无变化。
+            - 需 **Home Assistant 2025.5 及以上**；仅调整内部 `hass.data` 命名空间，
+              对外的实体、服务、WS 命令与配置流程均无变化。
 
             ### 升级步骤
             1. HACS 中更新本集成
             2. 重启 Home Assistant，或重新加载 MusicFlow 集成
-            3. 确认实体正常、媒体库内搜索可用
+            3. 打开「媒体」标签页，确认 MusicFlow 媒体库可正常浏览
           draft: false
           prerelease: false
