@@ -39,7 +39,9 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
     config_validation as cv,
+    device_registry as dr,
     entity_platform,
+    entity_registry as er,
 )
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -152,6 +154,46 @@ def _monotonic() -> float:
     return time.monotonic()
 
 
+@callback
+def _migrate_duplicated_prefix_entity_ids(
+    hass: HomeAssistant, entry: ConfigEntry
+) -> None:
+    """纠正 v2.1.5 生成的重复前缀 entity_id。
+
+    v2.1.5 用 suggested_object_id 加 mf_ 前缀,但新版 HA 把它当 object_id_base
+    再拼上 device name,得到 `quan_wu_mf_quan_wu` 这种结果。这里只改「entity_id
+    结尾正好等于 object_id_base、且 object_id_base 以 mf_ 开头」的条目:前缀段
+    必然是 device name 的 slug,不是用户自己起的名字,误伤面为零。
+    """
+    registry = er.async_get(hass)
+    for ent in er.async_entries_for_config_entry(registry, entry.entry_id):
+        if ent.domain != "media_player":
+            continue
+        base = getattr(ent, "object_id_base", None) or ""
+        if not base.startswith("mf_"):
+            continue
+        object_id = ent.entity_id.split(".", 1)[-1]
+        if object_id == base or not object_id.endswith(base):
+            continue
+        prefix = object_id[: -len(base)].rstrip("_")
+        # 前缀必须是 device name 的 slug,才认定是 bug 拼出来的;
+        # 用户自己改过的名字不动。
+        device = dr.async_get(hass).async_get(ent.device_id) if ent.device_id else None
+        if not prefix or device is None:
+            continue
+        device_name = device.name_by_user or device.name or ""
+        if slugify(device_name) != prefix:
+            continue
+        new_entity_id = f"{ent.domain}.{base}"
+        if registry.async_get(new_entity_id) is not None:
+            continue
+        try:
+            registry.async_update_entity(ent.entity_id, new_entity_id=new_entity_id)
+            _LOGGER.info("entity_id %s -> %s", ent.entity_id, new_entity_id)
+        except (HomeAssistantError, ValueError) as err:
+            _LOGGER.warning("迁移 entity_id %s 失败: %s", ent.entity_id, err)
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -211,6 +253,9 @@ async def async_setup_entry(
         if new_entities:
             async_add_entities(new_entities)
 
+    # 先纠正 v2.1.5 留下的重复前缀 id,再注册实体(unique_id 不变,注册会复用
+    # 已迁移的 entity_id,不会重新生成)。
+    _migrate_duplicated_prefix_entity_ids(hass, entry)
     _async_sync_peers()
     entry.async_on_unload(coordinator.async_add_listener(_async_sync_peers))
 
@@ -263,19 +308,6 @@ class MusicFlowMediaPlayer(CoordinatorEntity[MusicFlowCoordinator], MediaPlayerE
     # 客户端够不着内网地址,封面就会空 —— 走代理可以两种场景通吃。
     _attr_media_image_remotely_accessible = False
 
-    @property
-    def suggested_object_id(self) -> str | None:
-        """实体 id 的建议值:加 mf_ 前缀,和 MA 官方集成的同名实体区分。
-
-        只影响 entity_id(内部标识),不影响显示名:本类 has_entity_name=True 且
-        _attr_name=None,显示名仍由 device name(peer.name)决定。
-        unique_id 是 entry_id + peer_id,与本属性无关,换名字不会重建实体。
-        注意:已注册实体的 entity_id 在注册时就固化了,这里只对之后新注册的生效。
-        """
-        peer = self._peer
-        base = peer.name if peer else self.peer_id
-        return f"mf_{slugify(base)}"
-
     def __init__(
         self,
         coordinator: MusicFlowCoordinator,
@@ -286,6 +318,17 @@ class MusicFlowMediaPlayer(CoordinatorEntity[MusicFlowCoordinator], MediaPlayerE
         self.peer_id = peer_id
         self._entry = entry
         self._attr_unique_id = f"{entry.entry_id}_{peer_id}"
+        # entity_id 必须由集成直接指定,不能走 suggested_object_id:
+        # 新版 HA 把 suggested_object_id 当成 object_id_base,而 object_id_base
+        # 在 has_entity_name=True 时会被拼上 device name,实测得到
+        # media_player.quan_wu_mf_quan_wu(设备名"全屋"被重复了一次)。
+        # 直接设置 entity_id 才会走 entity_platform 的
+        # internal_integration_suggested_object_id 分支 —— 那条路径不带设备名前缀。
+        # 显示名不受影响:has_entity_name=True 且 _attr_name=None,仍由 device name 决定。
+        peer = self._peer
+        base = peer.name if peer and peer.name else peer_id
+        slug = slugify(base) or slugify(peer_id) or "player"
+        self.entity_id = f"media_player.mf_{slug}"
         # DLNA 渲染器没有真正的电源开关,turn_off 用"软关机"表达:
         # 停止播放 + 状态显示 OFF,设备再次出声时自动解除(见 _handle_coordinator_update)
         self._soft_off = False
