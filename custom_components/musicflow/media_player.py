@@ -44,7 +44,7 @@ from homeassistant.helpers import (
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
-from homeassistant.util import dt as dt_util
+from homeassistant.util import dt as dt_util, slugify
 
 from .api import MusicFlowError
 from .browse_media import build_browse_media, build_search_results, parse_media_id
@@ -262,6 +262,19 @@ class MusicFlowMediaPlayer(CoordinatorEntity[MusicFlowCoordinator], MediaPlayerE
     # 直链方案只在浏览器和 MusicFlow 同网段时才成立,从公网/Nabu Casa 访问 HA 时
     # 客户端够不着内网地址,封面就会空 —— 走代理可以两种场景通吃。
     _attr_media_image_remotely_accessible = False
+
+    @property
+    def suggested_object_id(self) -> str | None:
+        """实体 id 的建议值:加 mf_ 前缀,和 MA 官方集成的同名实体区分。
+
+        只影响 entity_id(内部标识),不影响显示名:本类 has_entity_name=True 且
+        _attr_name=None,显示名仍由 device name(peer.name)决定。
+        unique_id 是 entry_id + peer_id,与本属性无关,换名字不会重建实体。
+        注意:已注册实体的 entity_id 在注册时就固化了,这里只对之后新注册的生效。
+        """
+        peer = self._peer
+        base = peer.name if peer else self.peer_id
+        return f"mf_{slugify(base)}"
 
     def __init__(
         self,
